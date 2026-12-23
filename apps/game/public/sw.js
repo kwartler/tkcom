@@ -4,8 +4,15 @@
  * successful fetch, after which they resolve offline. Shift+reload or a bump of
  * CACHE_VERSION refreshes. Cross-origin and non-GET requests pass through.
  */
-const CACHE_VERSION = "tkcom-cache-v1";
-const PRECACHE = ["./", "./index.html", "./manifest.webmanifest", "./pwa.svg"];
+const CACHE_VERSION = "tkcom-cache-v2";
+const PRECACHE = [
+  "./",
+  "./index.html",
+  "./manifest.webmanifest",
+  "./pwa.svg",
+  "./assets/tiles/terrain.webp",
+  "./assets/tiles/terrain.json",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

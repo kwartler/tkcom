@@ -29,6 +29,8 @@ export {
   type PixiRendererInit,
   type RenderUnit,
   type SpriteSet,
+  type SpriteSheet,
+  type AtlasFrame,
 } from "./PixiRenderer";
 export {
   DEFAULT_CAMERA,

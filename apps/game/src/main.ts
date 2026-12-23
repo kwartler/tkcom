@@ -43,6 +43,7 @@ import {
 } from "@tkcom/storage";
 import { InputManager } from "./input/InputManager";
 import { type DeployedMission, deployMission, toMissionOutcome } from "./mission";
+import { loadTerrainSheet } from "./terrain";
 
 const AUTOSAVE_ID = "game.campaign.v1";
 const ENGINE_VERSION = "0.1.0";
@@ -123,6 +124,13 @@ async function boot(): Promise<void> {
   const renderer = new PixiRenderer({ parent: mountEl });
   await renderer.init();
   mountEl.appendChild(renderer.canvas);
+
+  // Load the base terrain atlas (CC0 Stone Soup; see docs/graphics/tile-sources.md)
+  // into the renderer's persistent base-sprite layer. Missions reuse it, and it
+  // survives the per-mission clearSprites(). Boot continues without it if the
+  // atlas is not yet cached (first offline load) so placeholders still render.
+  const terrainSheet = await loadTerrainSheet();
+  if (terrainSheet) await renderer.setSpriteSheet(terrainSheet);
 
   const setStatus = (m: string): void => {
     if (statusEl) statusEl.textContent = m;

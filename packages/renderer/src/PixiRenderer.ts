@@ -9,7 +9,7 @@
  * Keep the wiring isolated here: if the backend must change, only this file's
  * imports and construction change.
  */
-import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Application, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
 import type { GridPosition, MapFile } from "@tkcom/map-schema";
 import type { RendererPort, ScreenPoint } from "./index";
 import {
@@ -31,6 +31,29 @@ export interface SpriteSet {
   readonly tiles?: Readonly<Record<string, string>>;
   readonly objects?: Readonly<Record<string, string>>;
   readonly units?: Readonly<Record<string, string>>;
+}
+
+/** One frame's rectangle inside an atlas (PixiJS spritesheet frame shape). */
+export interface AtlasFrame {
+  readonly frame: {
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+  };
+}
+
+/** A packed atlas: an image source plus the frame rectangles within it. */
+export interface SpriteSheet {
+  /** Atlas image URL or data URI. */
+  readonly image: string;
+  /** Frame-name to rectangle, as produced by tools/atlas-pack. */
+  readonly frames: Readonly<Record<string, AtlasFrame>>;
+  /**
+   * Optional content-id to frame-name aliases, so map/object ids (e.g.
+   * "core.tile.floor") can resolve to a frame without renaming the art.
+   */
+  readonly aliases?: Readonly<Record<string, string>>;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -99,6 +122,12 @@ export class PixiRenderer implements RendererPort {
   private mouseGrid: GridPosition | null = null;
   /** Bound sprites: tile/object content ids, and `unit:<faction>` keys. */
   private readonly sprites = new Map<string, Texture>();
+  /**
+   * Base atlas sprites (shared terrain set). Kept separate from `sprites` so a
+   * per-mission clearSprites() drops only map-specific art and leaves the base
+   * terrain atlas in place. Looked up as a fallback after `sprites`.
+   */
+  private readonly baseSprites = new Map<string, Texture>();
 
   constructor(init: PixiRendererInit) {
     this.parent = init.parent;
@@ -199,7 +228,42 @@ export class PixiRenderer implements RendererPort {
     if (this.map) await this.loadMap(this.map);
   }
 
-  /** Drop all bound sprites and redraw with placeholder primitives. */
+  /**
+   * Bind a packed texture atlas (image + frame map from tools/atlas-pack) as the
+   * base terrain set. Each frame becomes a sub-texture keyed by its frame name;
+   * optional aliases map content ids (e.g. "core.tile.floor") onto a frame.
+   *
+   * These go into `baseSprites`, which survives clearSprites(), so the shared
+   * terrain atlas is loaded once and persists across missions while per-map
+   * custom tiles come and go.
+   */
+  async setSpriteSheet(sheet: SpriteSheet): Promise<void> {
+    try {
+      const img = await loadImage(sheet.image);
+      const source = Texture.from(img).source;
+      for (const [name, def] of Object.entries(sheet.frames)) {
+        const f = def.frame;
+        this.baseSprites.set(
+          name,
+          new Texture({ source, frame: new Rectangle(f.x, f.y, f.w, f.h) }),
+        );
+      }
+      for (const [id, name] of Object.entries(sheet.aliases ?? {})) {
+        const tex = this.baseSprites.get(name);
+        if (tex) this.baseSprites.set(id, tex);
+      }
+    } catch (err) {
+      console.warn("sprite sheet load failed:", err);
+    }
+    if (this.map) await this.loadMap(this.map);
+  }
+
+  /** Resolve a content id to a texture: per-map sprites first, then base atlas. */
+  private texFor(id: string): Texture | undefined {
+    return this.sprites.get(id) ?? this.baseSprites.get(id);
+  }
+
+  /** Drop per-map bound sprites and redraw. The base atlas set is kept. */
   async clearSprites(): Promise<void> {
     this.sprites.clear();
     if (this.map) await this.loadMap(this.map);
@@ -262,8 +326,8 @@ export class PixiRenderer implements RendererPort {
       }
     });
 
-    const floorTex = cell.floor ? this.sprites.get(cell.floor) : undefined;
-    const objTex = cell.object ? this.sprites.get(cell.object) : undefined;
+    const floorTex = cell.floor ? this.texFor(cell.floor) : undefined;
+    const objTex = cell.object ? this.texFor(cell.object) : undefined;
 
     // Floor diamond at the cell's base. A bound sprite draws on top (below), so
     // the fill goes transparent; cells with no floor render as a faint outline.
@@ -363,7 +427,7 @@ export class PixiRenderer implements RendererPort {
       if (unit.id === selectedUnitId) {
         marker.circle(p.sx, cy, 11).stroke({ width: 3, color: 0xffd54f });
       }
-      const unitTex = this.sprites.get(`unit:${unit.faction}`);
+      const unitTex = this.texFor(`unit:${unit.faction}`);
       if (unitTex) {
         const sp = new Sprite(unitTex);
         sp.anchor.set(0.5, 0.8);
